@@ -32,9 +32,28 @@ export function configDir(): string {
   return dir;
 }
 
-/** The .env file the setup wizard writes and a global install reads. EASEL_ENV_FILE selects another profile. */
+const PROFILE_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
+
+export function profileName(): string | undefined {
+  const name = (process.env.EASEL_PROFILE ?? "").trim();
+  if (!name) return undefined;
+  if (!PROFILE_RE.test(name)) {
+    throw new ConfigError(`Profile names use letters, numbers, - and _ (got "${name}").`);
+  }
+  return name;
+}
+
+export function profilesDir(): string {
+  const dir = join(configDir(), "profiles");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** The .env file the setup wizard writes. EASEL_ENV_FILE pins a file, EASEL_PROFILE picks a named profile. */
 export function configEnvPath(): string {
-  return process.env.EASEL_ENV_FILE || join(configDir(), ".env");
+  if (process.env.EASEL_ENV_FILE) return process.env.EASEL_ENV_FILE;
+  const profile = profileName();
+  return profile ? join(profilesDir(), `${profile}.env`) : join(configDir(), ".env");
 }
 
 function projectRoot(): string {
@@ -42,10 +61,14 @@ function projectRoot(): string {
   return dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 }
 
-function loadDotenv(): void {
-  // EASEL_ENV_FILE pins one profile. Otherwise: current dir (dev), then user config (global install), then repo root.
-  const candidates = process.env.EASEL_ENV_FILE
-    ? [process.env.EASEL_ENV_FILE]
+function loadDotenv(requireFile: boolean): void {
+  const pinned = process.env.EASEL_ENV_FILE || process.env.EASEL_PROFILE;
+  if (pinned && !existsSync(configEnvPath())) {
+    if (!requireFile) return;
+    throw new ConfigError(`No config at ${configEnvPath()}. Run \`easel init${profileName() ? ` --profile ${profileName()}` : ""}\` first.`);
+  }
+  const candidates = pinned
+    ? [configEnvPath()]
     : [join(process.cwd(), ".env"), join(configDir(), ".env"), join(projectRoot(), ".env")];
   const seen = new Set<string>();
 
@@ -93,7 +116,7 @@ function resolveLms(): LmsKind {
 
 export function loadConfig(opts: { requireToken?: boolean } = {}): Config {
   const requireToken = opts.requireToken ?? true;
-  loadDotenv();
+  loadDotenv(requireToken);
 
   const lms = resolveLms();
   const prefix = lms === "moodle" ? "MOODLE" : "CANVAS";

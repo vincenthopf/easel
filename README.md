@@ -78,11 +78,15 @@ Run the wizard once:
 easel init
 ```
 
-It asks for three things and checks them for you:
+It asks for your university's Canvas or Moodle address (e.g. `moodle.youruni.edu`), works out which platform
+the site runs, and then:
 
-1. **Canvas URL** — your institution's Canvas host, e.g. `https://canvas.youruniversity.edu`
-2. **Access token** — Canvas → **Account → Settings → New Access Token** (create one, copy it)
-3. **Library URL** *(optional)* — for `easel library`, e.g. `https://library.youruniversity.edu`
+- **Canvas:** opens your Canvas settings page. Choose **New Access Token**, copy it, and press Enter. easel
+  reads the token from your clipboard.
+- **Moodle:** opens a Moodle page that issues the token the Moodle mobile app uses. Right-click **Click here
+  to launch the app**, choose **Copy Link**, and press Enter. This works with university sign-in (SSO).
+
+Last, it asks for an optional **library URL** for `easel library`.
 
 It saves everything to a private file at **`~/.config/easel/.env`** (permissions `600`) and confirms the
 token works by greeting you by name. Because the config lives in your home folder, `easel` then runs from
@@ -120,27 +124,16 @@ data — the token can't see anyone else's.
 
 ## Moodle
 
-Run `easel init` and answer `moodle`. Moodle sites that sign in through a university login (SSO) don't hand
-out tokens for a username and password, so setup uses the same token the official Moodle app gets:
-
-1. Enter the site URL, e.g. `https://moodle.youruniversity.edu`.
-2. Enter the app link scheme: the text before `://` in the mobile app QR code on your Moodle profile page.
-   Plain Moodle uses `moodlemobile`; branded apps use their own (Open LMS sites use `ltgopenlmsapp`).
-3. `easel init` prints a launch URL. Open it while signed in, cancel any prompt to open an app, then copy
-   the link address on that page and paste it back. `easel init` checks the link was issued for this setup
-   run before saving the token.
+Run `easel init` with your Moodle address. Moodle sites that sign in through a university login (SSO) don't
+hand out tokens for a username and password, so easel uses the same token the official Moodle app gets. The
+page easel opens returns a link containing that token. easel checks that the link was issued for this setup
+run before saving it. Branded apps such as Open LMS work too, because Moodle substitutes the site's own app
+scheme in the link.
 
 The token can see everything the app can, including write functions, so the read-only guarantee lives in
 easel: every Moodle call goes through an allowlist of read functions (`src/lib/moodle.ts`), uses `GET`, and
 never calls the `*_view_*` functions that log activity or mark it complete. File downloads only send the
 token to the same Moodle site. Revoke the token any time in Moodle under Preferences → Security keys.
-
-To keep a Moodle profile beside an existing Canvas one, point `EASEL_ENV_FILE` at a second file:
-
-```bash
-EASEL_ENV_FILE=~/.config/easel/moodle.env easel init
-alias easel-moodle='EASEL_ENV_FILE=~/.config/easel/moodle.env easel'
-```
 
 What maps to what on Moodle:
 
@@ -153,11 +146,24 @@ What maps to what on Moodle:
 | `announcements`, `discussions` | The news forum, and every other forum in the course |
 | `files`, `pull` | Files attached to resources, folders and other activities. Refs look like `course/activity[/n]` |
 
+## More than one account
+
+Profiles keep separate accounts side by side, for example a Canvas account and a sibling's Moodle account:
+
+```bash
+easel init --profile une        # saves ~/.config/easel/profiles/une.env
+easel today --profile une
+export EASEL_PROFILE=une        # or pick a profile for the whole shell
+```
+
+`easel whoami` shows which platform, site and profile a command is using. `EASEL_ENV_FILE=<path>` still pins
+any single file.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `easel init` | Interactive setup: choose Canvas or Moodle, save your URL, token and library |
+| `easel init [--profile P]` | Guided setup: detects Canvas or Moodle, opens the token page, reads the token from your clipboard |
 | `easel today` | Briefing: what's genuinely outstanding, missing work, recent announcements |
 | `easel due [--days N] [--course C]` | Upcoming assignments, sorted; submitted items marked done, proctored items flagged |
 | `easel marks [--course C]` | Per-assessment scores, 50% pass-line read, and the graded-so-far current grade |

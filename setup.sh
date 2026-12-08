@@ -54,8 +54,8 @@ command -v easel >/dev/null 2>&1 || die "easel installed but isn't on your PATH 
 ok "$(easel --version)"
 
 # -------------------------------------------------------------- configure ---
-bold "Let's connect your Canvas"
-info "You'll need an access token: Canvas → Account → Settings → New Access Token"
+bold "Let's connect your Canvas or Moodle"
+info "Have your university's Canvas or Moodle address ready, and be signed in to it in your browser."
 # Read prompts from the terminal even when this script is piped in.
 if [ -r /dev/tty ]; then
   easel init < /dev/tty

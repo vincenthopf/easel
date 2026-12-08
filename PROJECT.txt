@@ -16,11 +16,13 @@ only call a fixed allowlist of read functions.
 Setup
 -----
 1. Install pnpm if you don't have it.
-2. In this folder:  cp .env.example .env  and paste your own Canvas token.
-   (Canvas → Account → Settings → New Access Token.)
-3. pnpm install
-4. pnpm build
-5. node dist/entry.js whoami
+2. pnpm install && pnpm build
+3. node dist/entry.js init   (detects Canvas or Moodle and walks through the token)
+4. node dist/entry.js whoami
+5. pnpm test                 (setup parsing, profiles, and the Moodle read-only allowlist)
+
+Profiles: `easel init --profile <name>` and `easel <command> --profile <name>`
+keep several accounts in ~/.config/easel/profiles/.
 
 Everyday commands
 -----------------

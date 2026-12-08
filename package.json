@@ -56,7 +56,8 @@
     "easel": "node --experimental-strip-types src/entry.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepare": "pnpm build",
-    "prepublishOnly": "pnpm build"
+    "prepublishOnly": "pnpm build",
+    "test": "pnpm build && node --test \"test/*.test.mjs\""
   },
   "dependencies": {
     "@oclif/core": "^4.0.0",

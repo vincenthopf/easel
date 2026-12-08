@@ -12,6 +12,13 @@ import { startUpdateCheck } from "./lib/update-check.js";
 
 export abstract class BaseCommand extends Command {
   static override enableJsonFlag = true;
+  static override baseFlags = {
+    profile: Flags.string({
+      description: "use a named profile saved by `easel init --profile <name>`",
+      env: "EASEL_PROFILE",
+      helpGroup: "GLOBAL",
+    }),
+  };
 
   protected configData!: Config;
   protected lms!: LmsClient;
@@ -19,6 +26,8 @@ export abstract class BaseCommand extends Command {
   protected override async init(): Promise<void> {
     await super.init();
     startUpdateCheck(this.config);
+    const { flags } = await this.parse(this.ctor as typeof BaseCommand);
+    if (flags.profile) process.env.EASEL_PROFILE = flags.profile;
     try {
       this.configData = loadConfig({ requireToken: this.requiresToken() });
       this.lms = this.configData.lms === "moodle" ? new MoodleClient(this.configData) : new CanvasClient(this.configData);
