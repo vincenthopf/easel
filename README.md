@@ -5,18 +5,19 @@
 <h1 align="center">easel</h1>
 
 <p align="center">
-  <em>A read-only, context-lean command line for Canvas — built for study, and for the agents that help you study.</em>
+  <em>A read-only, context-lean command line for Canvas and Moodle — built for study, and for the agents that help you study.</em>
 </p>
 
 ---
 
-`easel` turns Canvas into something you can actually live in from the terminal: deadlines, marks, module
+`easel` turns Canvas or Moodle into something you can actually live in from the terminal: deadlines, marks, module
 content, announcements, discussions, embedded PDFs, and your library — as compact text a human can scan,
 or lean JSON a Claude Code agent can read.
 
-It is **read-only by design.** It only ever asks Canvas for information; it can never submit work, take a
-quiz, post, or change anything in your account. That is enforced in the code — the HTTP client exposes
-`GET` only — not just promised in a README.
+It is **read-only by design.** It only ever asks your learning platform for information; it can never submit
+work, take a quiz, post, or change anything in your account. That is enforced in the code — the HTTP client
+exposes `GET` only, and the Moodle client can only call a fixed allowlist of read functions — not just
+promised in a README.
 
 ```
 $ easel today
@@ -114,30 +115,65 @@ Precedence (first wins): real environment variables, then a `.env` in the curren
 `~/.config/easel/.env`.
 </details>
 
-Your token stays local and is sent only to your own Canvas host. The tool reads only *your* data — the
-token can't see anyone else's.
+Your token stays local and is sent only to your own Canvas or Moodle host. The tool reads only *your*
+data — the token can't see anyone else's.
+
+## Moodle
+
+Run `easel init` and answer `moodle`. Moodle sites that sign in through a university login (SSO) don't hand
+out tokens for a username and password, so setup uses the same token the official Moodle app gets:
+
+1. Enter the site URL, e.g. `https://moodle.youruniversity.edu`.
+2. Enter the app link scheme: the text before `://` in the mobile app QR code on your Moodle profile page.
+   Plain Moodle uses `moodlemobile`; branded apps use their own (Open LMS sites use `ltgopenlmsapp`).
+3. `easel init` prints a launch URL. Open it while signed in, cancel any prompt to open an app, then copy
+   the link address on that page and paste it back. `easel init` checks the link was issued for this setup
+   run before saving the token.
+
+The token can see everything the app can, including write functions, so the read-only guarantee lives in
+easel: every Moodle call goes through an allowlist of read functions (`src/lib/moodle.ts`), uses `GET`, and
+never calls the `*_view_*` functions that log activity or mark it complete. File downloads only send the
+token to the same Moodle site. Revoke the token any time in Moodle under Preferences → Security keys.
+
+To keep a Moodle profile beside an existing Canvas one, point `EASEL_ENV_FILE` at a second file:
+
+```bash
+EASEL_ENV_FILE=~/.config/easel/moodle.env easel init
+alias easel-moodle='EASEL_ENV_FILE=~/.config/easel/moodle.env easel'
+```
+
+What maps to what on Moodle:
+
+| Command | Moodle source |
+| --- | --- |
+| `due`, `today` | Assignment due dates and quiz close dates, with your submission or attempt state |
+| `today` missing | Overdue assignment and quiz actions from the calendar timeline |
+| `marks` | Your user grade report. The weighted projection needs the site to show weights or the course total |
+| `modules`, `page` | Course sections and activities. Page items show the id `easel page` takes |
+| `announcements`, `discussions` | The news forum, and every other forum in the course |
+| `files`, `pull` | Files attached to resources, folders and other activities. Refs look like `course/activity[/n]` |
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `easel init` | Interactive setup: save your Canvas URL, token and library |
+| `easel init` | Interactive setup: choose Canvas or Moodle, save your URL, token and library |
 | `easel today` | Briefing: what's genuinely outstanding, missing work, recent announcements |
 | `easel due [--days N] [--course C]` | Upcoming assignments, sorted; submitted items marked done, proctored items flagged |
 | `easel marks [--course C]` | Per-assessment scores, 50% pass-line read, and the graded-so-far current grade |
 | `easel courses [--all]` | Your real subjects (admin shells hidden unless `--all`) |
-| `easel modules <course>` | Module list and the page slugs inside them |
-| `easel page <course> <slug>` | One module page as clean text |
+| `easel modules <course>` | Module (Canvas) or section (Moodle) list and the page slugs or ids inside them |
+| `easel page <course> <slug>` | One page as clean text |
 | `easel announcements [--course C]` | Recent announcements across subjects |
 | `easel discussions <course>` | Discussion forums for a subject |
-| `easel files <course>` | Every downloadable file link embedded in briefs, pages and announcements |
-| `easel pull <course/fileId>` | Resolve a Canvas file and download it (e.g. an assessment brief PDF) |
+| `easel files <course>` | Every downloadable file in briefs, pages, announcements (Canvas) or activities (Moodle) |
+| `easel pull <ref>` | Download one file by ref or URL (e.g. an assessment brief PDF) |
 | `easel library search "<q>"` | Search your public library guides — no login |
 | `easel library fetch <url>` | Pull one public library page as clean text |
 | `easel bug` | How (and where) to report a bug |
 | `easel whoami` | The account behind the token |
 
-`<course>` accepts a subject code (e.g. `BIO101`) or a numeric Canvas id.
+`<course>` accepts a subject code (e.g. `BIO101`) or a numeric course id.
 
 ## Context-lean by default
 
@@ -152,7 +188,7 @@ for more. On any content command:
 
 ## Rate limiting
 
-Every request — Canvas and library alike — is paced like a human: a randomised gap between calls and a
+Every request — Canvas, Moodle and library alike — is paced like a human: a randomised gap between calls and a
 hard ceiling per minute, **shared across all invocations on the machine** through a lock and state file.
 `429` and `403 "rate limit exceeded"` responses back off exponentially with jitter. An agent hammering
 `easel` in a loop still can't flood your institution's servers.
@@ -169,7 +205,7 @@ wrong output, or a missing capability, **report it at https://vjh.io/bugreport**
 
 Fine, by design: reading your own data to organise, understand and plan your study.
 
-Not built, on purpose: anything that writes to Canvas, anything that operates during a proctored
+Not built, on purpose: anything that writes to Canvas or Moodle, anything that operates during a proctored
 (Respondus/webcam) assessment, per-question quiz review, and Canvas conversation/planner/calendar writes.
 The clean test for any future feature: *would you be comfortable declaring this use to your tutor?*
 

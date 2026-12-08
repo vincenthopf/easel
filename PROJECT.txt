@@ -1,4 +1,4 @@
-easel — a calmer front door to Canvas
+easel — a calmer front door to Canvas and Moodle
 =====================================
 
 What it is
@@ -10,7 +10,8 @@ plain text or lean JSON your agents can read.
 
 It is READ-ONLY by design. It only ever asks Canvas and the public library for
 information; it can never submit work, take a quiz, post, or change anything
-in your account. The HTTP client exposes GET only.
+in your account. The HTTP client exposes GET only, and the Moodle client can
+only call a fixed allowlist of read functions.
 
 Setup
 -----

@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { createHash, randomInt } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { once } from "node:events";
@@ -9,13 +11,14 @@ import { configEnvPath } from "../lib/config.js";
 
 export default class Init extends BaseCommand {
   static override aliases = ["setup", "wizard"];
-  static override summary = "Set up your Canvas token and settings (interactive)";
+  static override summary = "Set up your Canvas or Moodle connection (interactive)";
   static override description =
-    "Walks you through connecting easel to your Canvas: your Canvas URL, a personal access token, " +
-    "and (optionally) your library URL. Saves everything to a private config file so easel works from any folder.";
+    "Walks you through connecting easel to Canvas (URL and personal access token) or Moodle (site URL and " +
+    "mobile app token from your browser), and optionally your library URL. Saves everything to a private " +
+    "config file so easel works from any folder. Set EASEL_ENV_FILE to keep a second profile.";
   static override examples = ["<%= config.bin %> init"];
 
-  protected override requiresCanvasToken(): boolean {
+  protected override requiresToken(): boolean {
     return false;
   }
 
@@ -29,16 +32,16 @@ export default class Init extends BaseCommand {
     try {
       this.log("easel setup — press Enter to keep the [current] value.\n");
 
-      const baseUrl = normalizeUrl(
-        await ask(rl, "Canvas URL (e.g. https://canvas.youruni.edu)", existing.CANVAS_BASE_URL),
-      );
-      this.log("  Token: Canvas → Account → Settings → New Access Token");
-      const token = (await ask(rl, "Canvas access token", existing.CANVAS_TOKEN)).trim();
+      const lms = (await ask(rl, "Learning platform (canvas or moodle)", existing.EASEL_LMS ?? "canvas")).toLowerCase();
+      if (lms !== "canvas" && lms !== "moodle") this.error('Choose "canvas" or "moodle".');
+
+      env = { ...existing, EASEL_LMS: lms };
+      if (lms === "moodle") Object.assign(env, await this.askMoodle(rl, existing));
+      else Object.assign(env, await this.askCanvas(rl, existing));
+
       const libraryBaseUrl = normalizeUrl(
         await ask(rl, "Library URL (optional, for `easel library`)", existing.LIBRARY_BASE_URL ?? ""),
       );
-
-      env = { ...existing, CANVAS_BASE_URL: baseUrl, CANVAS_TOKEN: token };
       if (libraryBaseUrl) env.LIBRARY_BASE_URL = libraryBaseUrl;
       else delete env.LIBRARY_BASE_URL;
     } finally {
@@ -48,13 +51,44 @@ export default class Init extends BaseCommand {
     await writeFile(path, serializeEnv(env), { mode: 0o600 });
     this.log(`\nSaved to ${path}`);
 
-    if (env.CANVAS_BASE_URL && env.CANVAS_TOKEN) {
-      const who = await verify(env.CANVAS_BASE_URL, env.CANVAS_TOKEN);
-      if (who) this.log(`Connected as ${who}. You're set — try \`easel today\`.`);
-      else this.log("Couldn't verify that token — check the URL and token, then run `easel init` again.");
-    }
+    const who =
+      env.EASEL_LMS === "moodle"
+        ? env.MOODLE_BASE_URL && env.MOODLE_TOKEN && (await verifyMoodle(env.MOODLE_BASE_URL, env.MOODLE_TOKEN))
+        : env.CANVAS_BASE_URL && env.CANVAS_TOKEN && (await verify(env.CANVAS_BASE_URL, env.CANVAS_TOKEN));
+    if (who) this.log(`Connected as ${who}. You're set — try \`easel today\`.`);
+    else this.log("Couldn't verify that token — check the URL and token, then run `easel init` again.");
 
-    return { path, configured: Boolean(env.CANVAS_TOKEN) };
+    return { path, lms: env.EASEL_LMS, configured: Boolean(env.EASEL_LMS === "moodle" ? env.MOODLE_TOKEN : env.CANVAS_TOKEN) };
+  }
+
+  private async askCanvas(rl: Interface, existing: Record<string, string>): Promise<Record<string, string>> {
+    const baseUrl = normalizeUrl(await ask(rl, "Canvas URL (e.g. https://canvas.youruni.edu)", existing.CANVAS_BASE_URL));
+    this.log("  Token: Canvas → Account → Settings → New Access Token");
+    const token = (await ask(rl, "Canvas access token", existing.CANVAS_TOKEN)).trim();
+    return { CANVAS_BASE_URL: baseUrl, CANVAS_TOKEN: token };
+  }
+
+  private async askMoodle(rl: Interface, existing: Record<string, string>): Promise<Record<string, string>> {
+    const baseUrl = normalizeUrl(await ask(rl, "Moodle site URL (e.g. https://moodle.youruni.edu)", existing.MOODLE_BASE_URL));
+    this.log("  App link scheme: the text before :// in your profile page's mobile app QR code.");
+    const scheme = (await ask(rl, "App link scheme", existing.MOODLE_URL_SCHEME ?? "moodlemobile")).replace(/:\/\/.*$/, "");
+    const passport = String(randomInt(100_000_000, 999_999_999));
+    const launch = `${baseUrl}/admin/tool/mobile/launch.php?${new URLSearchParams({
+      service: "moodle_mobile_app",
+      passport,
+      urlscheme: scheme,
+      confirmed: "1",
+    })}`;
+    this.log("\n  1. Sign in to Moodle in your browser.");
+    this.log(`  2. Open: ${launch}`);
+    this.log("  3. Cancel any prompt to open an app. Right-click the link on that page and copy the link address.");
+    this.log("  4. Paste it below. It starts with your app link scheme and contains token=.\n");
+    const pasted = await ask(rl, "App link", existing.MOODLE_TOKEN ? "keep current token" : undefined);
+    if (pasted === "keep current token") return { MOODLE_BASE_URL: baseUrl, MOODLE_URL_SCHEME: scheme, MOODLE_TOKEN: existing.MOODLE_TOKEN! };
+
+    const token = parseLaunchToken(pasted, baseUrl, passport);
+    if (!token.ok) this.error(token.reason);
+    return { MOODLE_BASE_URL: baseUrl, MOODLE_URL_SCHEME: scheme, MOODLE_TOKEN: token.value };
   }
 }
 
@@ -110,6 +144,35 @@ function serializeEnv(env: Record<string, string>): string {
     lines.push(`${key}=${value}`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+export function parseLaunchToken(
+  pasted: string,
+  baseUrl: string,
+  passport: string,
+): { ok: true; value: string } | { ok: false; reason: string } {
+  const encoded = pasted.match(/token=([A-Za-z0-9+/=_-]+)/)?.[1];
+  if (!encoded) return { ok: false, reason: "That link has no token=. Copy the link from the launch page and try again." };
+  const parts = Buffer.from(encoded, "base64").toString("utf8").split(":::");
+  const [signature, token] = parts;
+  if (!signature || !token) return { ok: false, reason: "That token is not in the format Moodle uses." };
+  const expected = createHash("md5").update(`${baseUrl}${passport}`).digest("hex");
+  if (signature !== expected) {
+    return { ok: false, reason: "That link was not issued for this setup run or site URL. Open the new launch URL and copy its link." };
+  }
+  return { ok: true, value: token };
+}
+
+async function verifyMoodle(baseUrl: string, token: string): Promise<string | null> {
+  try {
+    const params = new URLSearchParams({ wstoken: token, wsfunction: "core_webservice_get_site_info", moodlewsrestformat: "json" });
+    const res = await fetch(`${baseUrl}/webservice/rest/server.php?${params}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { fullname?: string; exception?: string };
+    return data.exception ? null : data.fullname ?? "your account";
+  } catch {
+    return null;
+  }
 }
 
 async function verify(baseUrl: string, token: string): Promise<string | null> {

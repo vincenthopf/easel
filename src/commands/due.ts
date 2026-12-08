@@ -19,7 +19,7 @@ export default class Due extends BaseCommand {
 
   async run(): Promise<unknown> {
     const { flags } = await this.parse(Due);
-    const items = await this.canvas.due(flags.days, flags.course);
+    const items = await this.lms.due(flags.days, flags.course);
     const dto = items.map(({ course, assignment, proctored, submitted, submittedAt, graded }) => ({
       course: course.code,
       courseId: course.id,

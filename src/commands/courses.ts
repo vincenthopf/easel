@@ -5,7 +5,7 @@ import { bullet } from "../lib/format.js";
 
 export default class Courses extends BaseCommand {
   static override aliases = ["course", "subjects", "subject"];
-  static override summary = "List active Canvas subjects";
+  static override summary = "List active subjects";
   static override description = "List active courses, hiding admin/onboarding shells by default.";
   static override examples = [
     "<%= config.bin %> courses",
@@ -18,7 +18,7 @@ export default class Courses extends BaseCommand {
 
   async run(): Promise<unknown> {
     const { flags } = await this.parse(Courses);
-    const courses = await this.canvas.courses({ all: flags.all });
+    const courses = await this.lms.courses({ all: flags.all });
     const dto = courses.map((course) => ({
       id: course.id,
       code: course.code,

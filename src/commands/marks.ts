@@ -18,7 +18,7 @@ export default class Marks extends BaseCommand {
 
   async run(): Promise<unknown> {
     const { flags } = await this.parse(Marks);
-    const result = await this.canvas.marks(flags.course);
+    const result = await this.lms.marks(flags.course);
     const dto = {
       projections: result.projections.map((projection) => ({
         course: projection.course.code,
@@ -51,9 +51,13 @@ export default class Marks extends BaseCommand {
     if (!this.jsonEnabled()) {
       for (const projection of result.projections) {
         const value =
-          projection.currentGrade == null || projection.finalLockedIn == null
-            ? "no marks yet"
-            : `${projection.currentGrade.toFixed(1)}% current grade (graded so far) · ${projection.finalLockedIn.toFixed(1)}% of final locked in`;
+          projection.currentGrade == null
+            ? result.items.some((item) => item.course.id === projection.course.id)
+              ? "course total not released"
+              : "no marks yet"
+            : projection.finalLockedIn == null
+              ? `${projection.currentGrade.toFixed(1)}% course total`
+              : `${projection.currentGrade.toFixed(1)}% current grade (graded so far) · ${projection.finalLockedIn.toFixed(1)}% of final locked in`;
         this.log(`${projection.course.code} · ${value}`);
       }
       for (const item of result.items) {

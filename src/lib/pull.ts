@@ -1,14 +1,17 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import type { CanvasClient } from "./canvas.js";
 import type { CanvasFileMeta } from "./canvas-types.js";
 import { extractCanvasFileLinks, safeFileName } from "./html.js";
+import { redactUrl } from "./http.js";
+import type { LmsClient } from "./lms.js";
 
 export interface PullTarget {
   courseId: number;
   fileId: number;
   verifier?: string;
+  index?: number;
+  url?: string;
   original: string;
 }
 
@@ -23,7 +26,7 @@ export interface PullResult {
   signedUrl: string;
 }
 
-export function parsePullTarget(input: string, baseUrl: string): PullTarget | undefined {
+export function parseCanvasPullTarget(input: string, baseUrl: string): PullTarget | undefined {
   const fromHtml = extractCanvasFileLinks(input, baseUrl)[0];
   if (fromHtml) {
     return {
@@ -53,13 +56,13 @@ export function parsePullTarget(input: string, baseUrl: string): PullTarget | un
   return undefined;
 }
 
-export async function pullCanvasFile(
-  canvas: CanvasClient,
+export async function pullFile(
+  lms: LmsClient,
   target: PullTarget,
   options: { output?: string; directory?: string } = {},
 ): Promise<PullResult> {
-  const meta = await canvas.fileMeta(target.courseId, target.fileId);
-  const download = await canvas.http.getBinary(meta.url, { auth: false });
+  const meta = await lms.fileMeta(target);
+  const download = await lms.http.getBinary(meta.url, { auth: false });
   const path = resolveOutput(meta, options);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, download.bytes);
@@ -72,7 +75,7 @@ export async function pullCanvasFile(
     path,
     bytes: download.bytes.length,
     sourceUrl: target.original,
-    signedUrl: meta.url,
+    signedUrl: redactUrl(meta.url),
   };
 }
 

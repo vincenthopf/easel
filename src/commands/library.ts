@@ -9,7 +9,7 @@ export default class Library extends BaseCommand {
     "<%= config.bin %> library fetch https://library.example.edu",
   ];
 
-  protected override requiresCanvasToken(): boolean {
+  protected override requiresToken(): boolean {
     return false;
   }
 

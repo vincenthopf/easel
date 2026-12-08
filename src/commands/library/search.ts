@@ -17,7 +17,7 @@ export default class LibrarySearch extends BaseCommand {
     query: Args.string({ description: "search query", required: true }),
   };
 
-  protected override requiresCanvasToken(): boolean {
+  protected override requiresToken(): boolean {
     return false;
   }
 
