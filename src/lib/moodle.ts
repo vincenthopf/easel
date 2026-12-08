@@ -15,10 +15,9 @@ import type { Config } from "./config.js";
 import { decodeHtml, htmlToText, singleLine } from "./html.js";
 import type { FileLink } from "./html.js";
 import { HttpError, ReadOnlyHttpClient } from "./http.js";
-import { courseCachePath, isProctored, isRealRef, matchCourse } from "./lms.js";
+import { courseCachePath, isProctored, matchCourse } from "./lms.js";
 import type { CourseRef, DueItem, FoundFile, LmsClient, MarkItem, WeightedProjection } from "./lms.js";
 import type {
-  MoodleActionEvent,
   MoodleAssign,
   MoodleAssignCourses,
   MoodleCourse,
@@ -42,7 +41,6 @@ export const READ_ONLY_FUNCTIONS: ReadonlySet<string> = new Set([
   "core_webservice_get_site_info",
   "core_enrol_get_users_courses",
   "core_course_get_contents",
-  "core_calendar_get_action_events_by_timesort",
   "mod_assign_get_assignments",
   "mod_assign_get_submission_status",
   "mod_quiz_get_quizzes_by_courses",
@@ -55,7 +53,8 @@ export const READ_ONLY_FUNCTIONS: ReadonlySet<string> = new Set([
 
 const COURSE_CACHE_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
-const SUBJECT_CODE_RE = /[A-Z]{2,4}\d{3}/;
+const SUBJECT_CODE_RE = /\b[A-Z]{2,5}[- ]?\d{3,4}/;
+const LOOKBACK_MS = 21 * DAY_MS;
 const TERM_RE = /\b(?:trimester|semester|term|session)\s*\d+\s*\d{4}\b/i;
 
 export class ReadOnlyViolation extends Error {
@@ -67,6 +66,8 @@ export class ReadOnlyViolation extends Error {
 }
 
 type Args = Record<string, unknown>;
+
+type Deadline = DueItem & { acceptsWork: boolean };
 
 interface CourseCache {
   at: number;
@@ -106,6 +107,10 @@ function toCourseRef(course: MoodleCourse): CourseRef {
   };
 }
 
+function isSubject(course: CourseRef): boolean {
+  return SUBJECT_CODE_RE.test(course.code) || Boolean(course.term);
+}
+
 function isCurrent(course: MoodleCourse, now: number): boolean {
   if (course.hidden || course.visible === 0) return false;
   return !course.enddate || course.enddate * 1000 >= now - 30 * DAY_MS;
@@ -129,6 +134,7 @@ export class MoodleClient implements LmsClient {
   private userid?: number;
   private readonly contentsByCourse = new Map<number, MoodleSection[]>();
   private forumsByCourses = new Map<string, MoodleForum[]>();
+  private deadlineMemo?: { key: string; until: number; items: Promise<Deadline[]> };
 
   constructor(readonly config: Config) {
     this.http = new ReadOnlyHttpClient(config);
@@ -174,7 +180,7 @@ export class MoodleClient implements LmsClient {
         .sort((a, b) => a.code.localeCompare(b.code));
       this.writeCourseCache({ at: Date.now(), userid, courses: refs });
     }
-    return options.all ? refs : refs.filter((course) => isRealRef(course));
+    return options.all ? refs : refs.filter(isSubject);
   }
 
   async resolveCourse(ref: string): Promise<CourseRef> {
@@ -263,53 +269,69 @@ export class MoodleClient implements LmsClient {
 
   async missingSubmissions(): Promise<MissingSubmission[]> {
     const courses = await this.courses();
-    const real = new Set(courses.map((course) => course.id));
-    const now = Math.floor(Date.now() / 1000);
-    const { events } = await this.call<{ events: MoodleActionEvent[] }>("core_calendar_get_action_events_by_timesort", {
-      timesortfrom: now - 60 * 86_400,
-      timesortto: now,
-      limitnum: 50,
-    });
-    return events
-      .filter((event) => event.course && real.has(event.course.id))
-      .filter((event) => event.modulename === "assign" || event.modulename === "quiz")
-      .filter((event) => event.action?.actionable !== false)
-      .map((event) => ({
-        id: event.instance ?? event.id,
-        name: decodeHtml(event.activityname ?? event.name),
-        course_id: event.course!.id,
-        due_at: iso(event.timesort),
-        points_possible: null,
-        html_url: event.url,
+    const now = Date.now();
+    const items = await this.deadlines(courses, now);
+    return items
+      .filter((item) => !item.submitted && !item.graded && item.acceptsWork)
+      .filter((item) => item.assignment.due_at && Date.parse(item.assignment.due_at) < now)
+      .map((item) => ({
+        id: item.assignment.id,
+        name: item.assignment.name,
+        course_id: item.course.id,
+        due_at: item.assignment.due_at,
+        points_possible: item.assignment.points_possible,
+        html_url: item.assignment.html_url,
       }));
   }
 
   async due(days: number, courseRef?: string): Promise<DueItem[]> {
     const courses = courseRef ? [await this.resolveCourse(courseRef)] : await this.courses();
+    const now = Date.now();
+    const until = now + days * DAY_MS;
+    const items = await this.deadlines(courses, until);
+    return items
+      .filter((item) => {
+        const at = Date.parse(item.assignment.due_at ?? "");
+        return at >= now - DAY_MS && at <= until;
+      })
+      .map(({ acceptsWork: _acceptsWork, ...item }) => item);
+  }
+
+  private deadlines(courses: CourseRef[], until: number): Promise<Deadline[]> {
+    const key = courses.map((course) => course.id).join(",");
+    const memo = this.deadlineMemo;
+    if (memo && memo.key === key && memo.until >= until) return memo.items;
+    const items = this.fetchDeadlines(courses, until);
+    this.deadlineMemo = { key, until, items };
+    return items;
+  }
+
+  private async fetchDeadlines(courses: CourseRef[], until: number): Promise<Deadline[]> {
     if (courses.length === 0) return [];
     const byId = new Map(courses.map((course) => [course.id, course]));
     const courseids = courses.map((course) => course.id);
-    const now = Date.now();
-    const from = now - DAY_MS;
-    const until = now + days * DAY_MS;
-    const inWindow = (seconds?: number) => Boolean(seconds) && seconds! * 1000 >= from && seconds! * 1000 <= until;
-    const out: DueItem[] = [];
+    const from = Date.now() - LOOKBACK_MS;
+    const inRange = (seconds?: number) => Boolean(seconds) && seconds! * 1000 >= from && seconds! * 1000 <= until;
+    const out: Deadline[] = [];
 
     const assigns = await this.call<MoodleAssignCourses>("mod_assign_get_assignments", { courseids });
     for (const course of assigns.courses) {
       const ref = byId.get(course.id);
       if (!ref) continue;
-      for (const assign of course.assignments.filter((item) => inWindow(item.duedate))) {
-        out.push({ course: ref, assignment: assignAsAssignment(assign), proctored: isProctored(assign), ...(await this.assignState(assign.id)) });
+      for (const assign of course.assignments.filter((item) => inRange(item.duedate))) {
+        const { extensionDue, ...state } = await this.assignState(assign.id);
+        const assignment = assignAsAssignment(assign, this.config.baseUrl, extensionDue);
+        out.push({ course: ref, assignment, proctored: isProctored(assign), acceptsWork: assign.nosubmissions !== 1, ...state });
       }
     }
 
     const { quizzes } = await this.call<{ quizzes: MoodleQuiz[] }>("mod_quiz_get_quizzes_by_courses", { courseids });
-    for (const quiz of quizzes.filter((item) => inWindow(item.timeclose))) {
+    for (const quiz of quizzes.filter((item) => inRange(item.timeclose))) {
       const ref = byId.get(quiz.course);
       if (!ref) continue;
       const proctored = isProctored(quiz) || Boolean(quiz.browsersecurity && quiz.browsersecurity !== "-");
-      out.push({ course: ref, assignment: quizAsAssignment(quiz), proctored, ...(await this.quizState(quiz.id)) });
+      const assignment = quizAsAssignment(quiz, this.config.baseUrl);
+      out.push({ course: ref, assignment, proctored, acceptsWork: true, ...(await this.quizState(quiz.id)) });
     }
 
     return out.sort((a, b) => String(a.assignment.due_at).localeCompare(String(b.assignment.due_at)));
@@ -331,7 +353,7 @@ export class MoodleClient implements LmsClient {
         const assignment = gradeItemAsAssignment(item);
         items.push({ course, submission: gradeItemAsSubmission(item), assignment, proctored: isProctored(assignment) });
       }
-      projections.push(projectWeighted(course, activities, gradeItems.find((item) => item.itemtype === "course")));
+      projections.push(projectFromTotal(course, activities, gradeItems.find((item) => item.itemtype === "course")));
     }
 
     return { items, projections };
@@ -466,13 +488,14 @@ export class MoodleClient implements LmsClient {
     }
   }
 
-  private async assignState(assignid: number): Promise<Pick<DueItem, "submitted" | "submittedAt" | "graded">> {
+  private async assignState(assignid: number): Promise<Pick<DueItem, "submitted" | "submittedAt" | "graded"> & { extensionDue?: number }> {
     try {
       const status = await this.call<MoodleSubmissionStatus>("mod_assign_get_submission_status", { assignid });
       const submission = status.lastattempt?.submission ?? status.lastattempt?.teamsubmission;
       const graded = status.lastattempt?.gradingstatus === "graded" || Boolean(status.feedback?.grade?.grade);
       const submitted = submission?.status === "submitted" || graded;
-      return { submitted, submittedAt: submitted ? iso(submission?.timemodified) : null, graded };
+      const extensionDue = status.lastattempt?.extensionduedate || undefined;
+      return { submitted, submittedAt: submitted ? iso(submission?.timemodified) : null, graded, extensionDue };
     } catch (error) {
       if (error instanceof HttpError && error.status === 400) return { submitted: false, submittedAt: null, graded: false };
       throw error;
@@ -513,21 +536,23 @@ export class MoodleClient implements LmsClient {
   }
 }
 
-function assignAsAssignment(assign: MoodleAssign): Assignment {
+function assignAsAssignment(assign: MoodleAssign, baseUrl: string, extensionDue?: number): Assignment {
   return {
     id: assign.id,
     name: decodeHtml(assign.name),
-    due_at: iso(assign.duedate),
+    due_at: iso(extensionDue ?? assign.duedate),
+    html_url: `${baseUrl}/mod/assign/view.php?id=${assign.cmid}`,
     unlock_at: iso(assign.allowsubmissionsfromdate),
     points_possible: assign.grade > 0 ? assign.grade : null,
     description: assign.intro,
   };
 }
 
-function quizAsAssignment(quiz: MoodleQuiz): Assignment {
+function quizAsAssignment(quiz: MoodleQuiz, baseUrl: string): Assignment {
   return {
     id: quiz.id,
     name: decodeHtml(quiz.name),
+    html_url: `${baseUrl}/mod/quiz/view.php?id=${quiz.coursemodule}`,
     due_at: iso(quiz.timeclose),
     unlock_at: iso(quiz.timeopen),
     points_possible: quiz.grade && quiz.grade > 0 ? quiz.grade : null,
@@ -556,35 +581,21 @@ function gradeItemAsSubmission(item: MoodleGradeItem): Submission {
   };
 }
 
-function projectWeighted(course: CourseRef, activities: MoodleGradeItem[], total?: MoodleGradeItem): WeightedProjection {
-  const groups: WeightedProjection["groups"] = [];
-  let finalLockedIn = 0;
-  let weightSeen = 0;
-
-  for (const item of activities) {
-    if (item.weightraw == null || item.weightraw <= 0) continue;
-    const weight = item.weightraw * 100;
-    const graded = item.graderaw != null && item.grademax != null && item.grademax > 0;
-    const percent = graded ? (item.graderaw! / item.grademax!) * 100 : undefined;
-    if (percent !== undefined) {
-      finalLockedIn += percent * (weight / 100);
-      weightSeen += weight;
-    }
-    groups.push({
-      name: item.itemname ?? `grade item ${item.id}`,
-      weight: Number(weight.toFixed(2)),
-      earned: graded ? item.graderaw! : undefined,
-      possible: graded ? item.grademax : undefined,
-      percent,
+function projectFromTotal(course: CourseRef, activities: MoodleGradeItem[], total?: MoodleGradeItem): WeightedProjection {
+  const groups: WeightedProjection["groups"] = activities
+    .filter((item) => item.weightraw != null && item.weightraw > 0)
+    .map((item) => {
+      const graded = item.graderaw != null && item.grademax != null && item.grademax > 0;
+      return {
+        name: decodeHtml(item.itemname ?? `grade item ${item.id}`),
+        weight: Number((item.weightraw! * 100).toFixed(2)),
+        earned: graded ? item.graderaw! : undefined,
+        possible: graded ? item.grademax : undefined,
+        percent: graded ? (item.graderaw! / item.grademax!) * 100 : undefined,
+      };
     });
-  }
-
-  if (weightSeen > 0) {
-    return { course, currentGrade: (finalLockedIn / weightSeen) * 100, finalLockedIn, groups };
-  }
-  const totalPercent =
-    total?.graderaw != null && total.grademax ? (total.graderaw / total.grademax) * 100 : undefined;
-  return { course, currentGrade: totalPercent, finalLockedIn: undefined, groups };
+  const currentGrade = total?.graderaw != null && total.grademax ? (total.graderaw / total.grademax) * 100 : undefined;
+  return { course, currentGrade, finalLockedIn: undefined, groups };
 }
 
 function fileNameFromUrl(url: string): string {

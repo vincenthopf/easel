@@ -19,7 +19,6 @@ Setup
 2. pnpm install && pnpm build
 3. node dist/entry.js init   (detects Canvas or Moodle and walks through the token)
 4. node dist/entry.js whoami
-5. pnpm test                 (setup parsing, profiles, and the Moodle read-only allowlist)
 
 Profiles: `easel init --profile <name>` and `easel <command> --profile <name>`
 keep several accounts in ~/.config/easel/profiles/.

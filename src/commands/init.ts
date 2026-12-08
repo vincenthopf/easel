@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { chmod, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface, type Interface } from "node:readline/promises";
@@ -9,6 +9,7 @@ import { BaseCommand } from "../base-command.js";
 import { configEnvPath, profileName, type LmsKind } from "../lib/config.js";
 import {
   detectPlatform,
+  isInsecureUrl,
   launchSignatureMatches,
   moodleLaunchUrl,
   normalizeUrl,
@@ -45,6 +46,7 @@ export default class Init extends BaseCommand {
 
       const url = normalizeUrl(await ask(rl, "Your university's Canvas or Moodle address (e.g. moodle.youruni.edu)", existingUrl));
       if (!url) this.error("easel needs the address you use to sign in to Canvas or Moodle.");
+      if (isInsecureUrl(url)) this.error("easel only sends tokens over https. Use the https:// address.");
 
       this.log(`  Checking ${url} ...`);
       const detected = await detectPlatform(url);
@@ -81,6 +83,7 @@ export default class Init extends BaseCommand {
     }
 
     await writeFile(path, serializeEnv(env), { mode: 0o600 });
+    await chmod(path, 0o600);
     this.log(`\nSaved to ${path}`);
 
     if (env.EASEL_LMS === "canvas") who = await verifyCanvas(env.CANVAS_BASE_URL!, env.CANVAS_TOKEN!);
@@ -126,20 +129,27 @@ export default class Init extends BaseCommand {
     this.log("  1. Sign in to Moodle in your browser if you aren't already.");
     this.log("  2. Open the Moodle page below. If the browser asks to open an app, cancel.");
     this.log('  3. Right-click "Click here to launch the app" and choose Copy Link.');
-    this.log("  4. Come back here and press Enter.\n");
+    this.log("  4. Come back here and press Enter.");
+    this.log("  If the page shows an error, your site signs the app in another way. Paste a Moodle web service");
+    this.log("  token instead, for example one listed under Preferences > Security keys.\n");
     await this.offerToOpen(rl, moodleLaunchUrl(baseUrl, passport));
 
-    const pasted = await ask(rl, "Paste the link, or press Enter to read it from your clipboard");
-    const parsed = parseLaunchLink(pasted || readClipboard());
-    if (!parsed.ok) this.error(parsed.reason);
+    const pasted = (await ask(rl, "Paste the link or token, or press Enter to read it from your clipboard")) || readClipboard();
+    const rawToken = /^[a-f0-9]{32}$/i.test(pasted) ? pasted : undefined;
+    const parsed = rawToken ? undefined : parseLaunchLink(pasted);
+    if (parsed && !parsed.ok) this.error(parsed.reason);
+    const token = rawToken ?? (parsed as { token: string }).token;
 
-    const info = await moodleSiteInfo(baseUrl, parsed.token);
+    const info = await moodleSiteInfo(baseUrl, token);
     if (!info) this.error("Moodle didn't accept that token. Run `easel init` again and copy a fresh link.");
     const siteUrl = normalizeUrl(info.siteurl);
-    const issuedHere = [baseUrl, siteUrl].some((site) => launchSignatureMatches(parsed.signature, site, passport));
-    if (!issuedHere) this.error("That link came from an earlier setup run. Open the new page and copy its link.");
+    if (isInsecureUrl(siteUrl)) this.error("Moodle reported an http:// address. easel only sends tokens over https.");
+    if (parsed?.ok) {
+      const issuedHere = [baseUrl, siteUrl].some((site) => launchSignatureMatches(parsed.signature, site, passport));
+      if (!issuedHere) this.error("That link came from an earlier setup run. Open the new page and copy its link.");
+    }
 
-    return { env: { MOODLE_BASE_URL: siteUrl, MOODLE_TOKEN: parsed.token }, who: info.fullname };
+    return { env: { MOODLE_BASE_URL: siteUrl, MOODLE_TOKEN: token }, who: info.fullname };
   }
 
   private async offerToOpen(rl: Interface, url: string): Promise<void> {

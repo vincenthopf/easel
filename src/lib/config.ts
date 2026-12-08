@@ -7,6 +7,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isInsecureUrl } from "./setup.js";
+
 export type LmsKind = "canvas" | "moodle";
 
 export interface Config {
@@ -135,6 +137,10 @@ export function loadConfig(opts: { requireToken?: boolean } = {}): Config {
     throw new ConfigError(
       `${prefix}_BASE_URL is not set. Run \`easel init\` (e.g. https://${lms}.youruniversity.edu).`,
     );
+  }
+
+  if (requireToken && isInsecureUrl(baseUrl)) {
+    throw new ConfigError(`${prefix}_BASE_URL must use https:// so the token is encrypted in transit.`);
   }
 
   return {

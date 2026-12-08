@@ -67,6 +67,7 @@ export interface MoodleAssign {
   duedate: number;
   cutoffdate?: number;
   allowsubmissionsfromdate?: number;
+  nosubmissions?: number;
   grade: number;
   intro?: string;
 }
@@ -80,6 +81,7 @@ export interface MoodleSubmissionStatus {
     submission?: { status?: string; timemodified?: number };
     teamsubmission?: { status?: string; timemodified?: number };
     gradingstatus?: string;
+    extensionduedate?: number | null;
   };
   feedback?: { grade?: { grade?: string | null; timemodified?: number } };
 }
@@ -98,18 +100,6 @@ export interface MoodleQuiz {
 
 export interface MoodleQuizAttempts {
   attempts: Array<{ id: number; state: string; timefinish?: number; sumgrades?: number | null }>;
-}
-
-export interface MoodleActionEvent {
-  id: number;
-  name: string;
-  activityname?: string;
-  modulename?: string;
-  instance?: number;
-  timesort: number;
-  url?: string;
-  course?: { id: number; shortname?: string; fullname?: string };
-  action?: { name?: string; actionable?: boolean };
 }
 
 export interface MoodleGradeItem {

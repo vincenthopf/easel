@@ -135,13 +135,16 @@ easel: every Moodle call goes through an allowlist of read functions (`src/lib/m
 never calls the `*_view_*` functions that log activity or mark it complete. File downloads only send the
 token to the same Moodle site. Revoke the token any time in Moodle under Preferences → Security keys.
 
+By default easel lists current courses that have a subject code (such as `MTHS100` or `HIST-201`) or a
+teaching period in the name. Community and information sites appear with `easel courses --all`.
+
 What maps to what on Moodle:
 
 | Command | Moodle source |
 | --- | --- |
 | `due`, `today` | Assignment due dates and quiz close dates, with your submission or attempt state |
-| `today` missing | Overdue assignment and quiz actions from the calendar timeline |
-| `marks` | Your user grade report. The weighted projection needs the site to show weights or the course total |
+| `today` missing | Assignments and quizzes whose deadline passed in the last 21 days with nothing submitted. Personal assignment extensions count |
+| `marks` | Your user grade report. The current grade is Moodle's course total, shown only when the site releases it |
 | `modules`, `page` | Course sections and activities. Page items show the id `easel page` takes |
 | `announcements`, `discussions` | The news forum, and every other forum in the course |
 | `files`, `pull` | Files attached to resources, folders and other activities. Refs look like `course/activity[/n]` |
