@@ -55,6 +55,7 @@ export default class Init extends BaseCommand {
       if (detected) {
         lms = detected.lms;
         baseUrl = detected.baseUrl;
+        if (isInsecureUrl(baseUrl)) this.error(`${url} redirects to ${baseUrl}. easel only sends tokens over https.`);
         this.log(`  Found ${lms === "moodle" ? "Moodle" : "Canvas"} at ${baseUrl}\n`);
       } else {
         this.log("  Couldn't tell which platform that site runs.");
@@ -91,7 +92,13 @@ export default class Init extends BaseCommand {
     if (who) this.log(`Connected as ${who}. Try \`${run}\`.`);
     else this.log("Couldn't verify that token. Check the address and token, then run `easel init` again.");
 
-    return { path, profile: profile ?? null, lms: env.EASEL_LMS, connected: Boolean(who) };
+    return {
+      path,
+      profile: profile ?? null,
+      lms: env.EASEL_LMS,
+      configured: Boolean(env.EASEL_LMS === "moodle" ? env.MOODLE_TOKEN : env.CANVAS_TOKEN),
+      connected: Boolean(who),
+    };
   }
 
   private async setupCanvas(rl: Interface, baseUrl: string, existing: Record<string, string>): Promise<Record<string, string>> {

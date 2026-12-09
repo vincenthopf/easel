@@ -53,7 +53,7 @@ export const READ_ONLY_FUNCTIONS: ReadonlySet<string> = new Set([
 
 const COURSE_CACHE_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
-const SUBJECT_CODE_RE = /\b[A-Z]{2,5}[- ]?\d{3,4}/;
+const SUBJECT_CODE_RE = /(?<![A-Za-z])[A-Z]{2,5}[-_ ]?\d{3,4}/;
 const LOOKBACK_MS = 21 * DAY_MS;
 const TERM_RE = /\b(?:trimester|semester|term|session)\s*\d+\s*\d{4}\b/i;
 
