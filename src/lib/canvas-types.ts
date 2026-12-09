@@ -25,6 +25,7 @@ export interface Assignment {
   description?: string | null;
   submission_types?: string[];
   assignment_group_id?: number;
+  html_url?: string;
 }
 
 export interface Submission {

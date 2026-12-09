@@ -13,6 +13,7 @@ export interface FileLink {
   verifier?: string;
   url: string;
   label?: string;
+  ref?: string;
 }
 
 const blockTags = /<\/?(?:address|article|aside|blockquote|br|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul)[^>]*>/gi;

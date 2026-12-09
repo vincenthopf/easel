@@ -10,12 +10,12 @@ export default class Today extends BaseCommand {
 
   async run(): Promise<unknown> {
     await this.parse(Today);
-    const courses = await this.canvas.courses();
+    const courses = await this.lms.courses();
     const byId = new Map(courses.map((course) => [course.id, course]));
     const [due, missing, announcements] = await Promise.all([
-      this.canvas.due(7),
-      this.canvas.missingSubmissions(),
-      this.canvas.announcements(courses.map((course) => course.id)),
+      this.lms.due(7),
+      this.lms.missingSubmissions(),
+      this.lms.announcements(courses.map((course) => course.id)),
     ]);
     const recentAnnouncements = announcements
       .sort((a, b) => String(b.posted_at ?? b.delayed_post_at).localeCompare(String(a.posted_at ?? a.delayed_post_at)))

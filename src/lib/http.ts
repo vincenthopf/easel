@@ -6,13 +6,16 @@ import { RateLimiter } from "./rate-limiter.js";
 export class HttpError extends Error {
   override name = "HttpError";
 
+  readonly url: string;
+
   constructor(
     readonly status: number,
-    readonly url: string,
+    url: string,
     message: string,
     readonly body = "",
   ) {
     super(message);
+    this.url = redactUrl(url);
   }
 }
 
@@ -44,9 +47,13 @@ function joinUrl(base: string, pathOrUrl: string): string {
   return `${baseClean}${pathClean}`;
 }
 
+export function redactUrl(url: string): string {
+  return url.replace(/([?&](?:ws)?token=)[^&#]*/gi, "$1[redacted]");
+}
+
 function safeMessage(status: number, url: string, body: string): string {
   const text = body.replace(/\s+/g, " ").trim().slice(0, 240);
-  return `GET ${url} failed (${status})${text ? `: ${text}` : ""}`;
+  return `GET ${redactUrl(url)} failed (${status})${text ? `: ${text}` : ""}`;
 }
 
 function rateLimited(status: number, body: string): boolean {

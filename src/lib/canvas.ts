@@ -1,5 +1,4 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 
 import type { Config } from "./config.js";
 import type {
@@ -18,51 +17,14 @@ import type {
 import { extractCanvasFileLinks, htmlToText, singleLine } from "./html.js";
 import type { FileLink } from "./html.js";
 import { HttpError, ReadOnlyHttpClient } from "./http.js";
+import { courseCachePath, isProctored, isRealRef, matchCourse, REAL_SUBJECT_RE } from "./lms.js";
+import type { CourseRef, DueItem, FoundFile, LmsClient, MarkItem, WeightedProjection } from "./lms.js";
+import { parseCanvasPullTarget } from "./pull.js";
+import type { PullTarget } from "./pull.js";
 
-// Non-academic shells (orientation, integrity modules, etc.) are hidden by the
-// course-code pattern below — real subjects look like ABC123. No institution-
-// specific course ids are baked in here.
-const ADMIN_SHELL_IDS = new Set<number>();
-const REAL_SUBJECT_RE = /^[A-Z]{2,4}\d{3}/;
 const COURSE_CACHE_MS = 5 * 60_000;
 
-export interface CourseRef {
-  id: number;
-  code: string;
-  name: string;
-  term?: string;
-  score?: number | null;
-}
-
-export interface DueItem {
-  course: CourseRef;
-  assignment: Assignment;
-  proctored: boolean;
-  submitted: boolean;
-  submittedAt: string | null;
-  graded: boolean;
-}
-
-export interface MarkItem {
-  course: CourseRef;
-  submission: Submission;
-  assignment?: Assignment;
-  proctored: boolean;
-}
-
-export interface WeightedProjection {
-  course: CourseRef;
-  currentGrade?: number;
-  finalLockedIn?: number;
-  groups: Array<{ name: string; weight: number; earned?: number; possible?: number; percent?: number }>;
-}
-
-export interface FoundFile {
-  course: CourseRef;
-  source: string;
-  title: string;
-  link: FileLink;
-}
+export type { CourseRef, DueItem, FoundFile, MarkItem, WeightedProjection } from "./lms.js";
 
 function qs(params: Record<string, string | number | boolean | Array<string | number | boolean>>): string {
   const out = new URLSearchParams();
@@ -74,8 +36,7 @@ function qs(params: Record<string, string | number | boolean | Array<string | nu
 }
 
 export function isRealSubject(course: CanvasCourse): boolean {
-  const code = course.course_code ?? "";
-  return !ADMIN_SHELL_IDS.has(course.id) && REAL_SUBJECT_RE.test(code);
+  return REAL_SUBJECT_RE.test(course.course_code ?? "");
 }
 
 export function toCourseRef(course: CanvasCourse): CourseRef {
@@ -88,11 +49,10 @@ export function toCourseRef(course: CanvasCourse): CourseRef {
   };
 }
 
-export function isProctored(assignment?: Pick<Assignment, "name">): boolean {
-  return /respondus|lockdown/i.test(assignment?.name ?? "");
-}
+export { isProctored };
 
-export class CanvasClient {
+export class CanvasClient implements LmsClient {
+  readonly kind = "canvas" as const;
   readonly http: ReadOnlyHttpClient;
 
   constructor(readonly config: Config) {
@@ -130,10 +90,7 @@ export class CanvasClient {
       return toCourseRef(raw);
     }
 
-    const wanted = ref.toUpperCase();
-    const found = (await this.courses({ all: true })).find(
-      (course) => course.code.toUpperCase() === wanted || course.code.toUpperCase().startsWith(wanted),
-    );
+    const found = matchCourse(await this.courses({ all: true }), ref);
     if (!found) throw new Error(`No active course matches ${ref}`);
     return found;
   }
@@ -285,12 +242,21 @@ export class CanvasClient {
     return dedupeFiles(out);
   }
 
-  async fileMeta(courseId: number, fileId: number): Promise<CanvasFileMeta> {
-    return (await this.http.getJson<CanvasFileMeta>(this.http.canvasUrl(`/courses/${courseId}/files/${fileId}`))).data;
+  fileLinks(html: string): FileLink[] {
+    return extractCanvasFileLinks(html, this.config.baseUrl);
+  }
+
+  parsePullTarget(input: string): PullTarget | undefined {
+    return parseCanvasPullTarget(input, this.config.baseUrl);
+  }
+
+  async fileMeta(target: PullTarget): Promise<CanvasFileMeta> {
+    const path = `/courses/${target.courseId}/files/${target.fileId}`;
+    return (await this.http.getJson<CanvasFileMeta>(this.http.canvasUrl(path))).data;
   }
 
   private courseCachePath(): string {
-    return join(this.config.cacheDir, "courses.json");
+    return courseCachePath(this.config);
   }
 
   private readCourseCache(): CourseRef[] | undefined {
@@ -312,10 +278,6 @@ export class CanvasClient {
       // Cache is an optimisation only.
     }
   }
-}
-
-function isRealRef(course: CourseRef): boolean {
-  return !ADMIN_SHELL_IDS.has(course.id) && REAL_SUBJECT_RE.test(course.code);
 }
 
 function submissionState(submission?: Submission): Pick<DueItem, "submitted" | "submittedAt" | "graded"> {

@@ -6,7 +6,7 @@ import { bullet } from "../lib/format.js";
 export default class Modules extends BaseCommand {
   static override aliases = ["module", "mods"];
   static override summary = "List modules and page slugs for a course";
-  static override description = "List Canvas modules with compact item lines. Page items include the slug used by `easel page`.";
+  static override description = "List modules (Canvas) or sections (Moodle) with compact item lines. Page items include the slug or id used by `easel page`.";
   static override examples = [
     "<%= config.bin %> modules BIO101",
     "<%= config.bin %> mods 11111",
@@ -18,8 +18,8 @@ export default class Modules extends BaseCommand {
 
   async run(): Promise<unknown> {
     const { args } = await this.parse(Modules);
-    const course = await this.canvas.resolveCourse(args.course!);
-    const modules = await this.canvas.modules(course.id);
+    const course = await this.lms.resolveCourse(args.course!);
+    const modules = await this.lms.modules(course.id);
     const dto = modules.map((module) => ({
       id: module.id,
       name: module.name,

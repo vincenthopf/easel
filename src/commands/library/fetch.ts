@@ -18,7 +18,7 @@ export default class LibraryFetch extends BaseCommand {
   };
   static override flags = contentFlags;
 
-  protected override requiresCanvasToken(): boolean {
+  protected override requiresToken(): boolean {
     return false;
   }
 

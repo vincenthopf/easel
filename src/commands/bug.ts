@@ -8,7 +8,7 @@ export default class Bug extends BaseCommand {
   static override description = "Print the bug-report URL and the details agents should include.";
   static override examples = ["<%= config.bin %> bug", "<%= config.bin %> report"];
 
-  protected override requiresCanvasToken(): boolean {
+  protected override requiresToken(): boolean {
     return false;
   }
 

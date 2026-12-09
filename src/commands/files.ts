@@ -5,8 +5,8 @@ import { bullet } from "../lib/format.js";
 
 export default class Files extends BaseCommand {
   static override aliases = ["file", "attachments"];
-  static override summary = "Find downloadable Canvas file links in course content";
-  static override description = "Find file links embedded in assignment descriptions, announcements, and page bodies. Canvas file indexes are not used because many institutions block them.";
+  static override summary = "Find downloadable files in course content";
+  static override description = "Canvas: find file links embedded in assignment descriptions, announcements, and page bodies (file indexes are not used because many institutions block them). Moodle: list files attached to course activities.";
   static override examples = [
     "<%= config.bin %> files BIO101",
     "<%= config.bin %> files BIO101 --limit 50",
@@ -21,7 +21,7 @@ export default class Files extends BaseCommand {
 
   async run(): Promise<unknown> {
     const { args, flags } = await this.parse(Files);
-    const files = await this.canvas.findFiles(args.course);
+    const files = await this.lms.findFiles(args.course);
     const dto = files.map((file) => ({
       course: file.course.code,
       courseId: file.course.id,
@@ -30,12 +30,12 @@ export default class Files extends BaseCommand {
       source: file.source,
       title: file.title,
       label: file.link.label,
-      ref: `${file.link.courseId}/${file.link.fileId}`,
+      ref: file.link.ref ?? `${file.link.courseId}/${file.link.fileId}`,
       url: file.link.url,
     }));
 
     if (!this.jsonEnabled()) {
-      if (dto.length === 0) this.log("No embedded Canvas file links found.");
+      if (dto.length === 0) this.log("No file links found.");
       for (const item of dto.slice(0, flags.limit)) {
         this.log(bullet([item.course, `file ${item.ref}`, item.source, item.label ?? item.title, item.verifier ? "verifier" : undefined]));
       }

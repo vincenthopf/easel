@@ -1,7 +1,7 @@
 {
   "name": "@vincenthopf/easel",
   "version": "0.2.1",
-  "description": "Read-only Canvas study CLI — a calmer, context-lean front door to deadlines, marks, modules, announcements, reading lists and the library.",
+  "description": "Read-only Canvas and Moodle study CLI — a calmer, context-lean front door to deadlines, marks, modules, announcements, reading lists and the library.",
   "type": "module",
   "packageManager": "pnpm@10.12.3",
   "license": "MIT",
@@ -14,6 +14,7 @@
   "bugs": "https://github.com/vincenthopf/easel/issues",
   "keywords": [
     "canvas",
+    "moodle",
     "lms",
     "instructure",
     "cli",

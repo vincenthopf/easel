@@ -5,28 +5,39 @@ import { CanvasClient } from "./lib/canvas.js";
 import { ConfigError, loadConfig } from "./lib/config.js";
 import type { Config } from "./lib/config.js";
 import { HttpError } from "./lib/http.js";
+import type { LmsClient } from "./lib/lms.js";
+import { MoodleClient } from "./lib/moodle.js";
 import { writeOutputFile } from "./lib/html.js";
 import { startUpdateCheck } from "./lib/update-check.js";
 
 export abstract class BaseCommand extends Command {
   static override enableJsonFlag = true;
+  static override baseFlags = {
+    profile: Flags.string({
+      description: "use a named profile saved by `easel init --profile <name>`",
+      env: "EASEL_PROFILE",
+      helpGroup: "GLOBAL",
+    }),
+  };
 
   protected configData!: Config;
-  protected canvas!: CanvasClient;
+  protected lms!: LmsClient;
 
   protected override async init(): Promise<void> {
     await super.init();
     startUpdateCheck(this.config);
+    const { flags } = await this.parse(this.ctor as typeof BaseCommand);
+    if (flags.profile) process.env.EASEL_PROFILE = flags.profile;
     try {
-      this.configData = loadConfig({ requireToken: this.requiresCanvasToken() });
-      this.canvas = new CanvasClient(this.configData);
+      this.configData = loadConfig({ requireToken: this.requiresToken() });
+      this.lms = this.configData.lms === "moodle" ? new MoodleClient(this.configData) : new CanvasClient(this.configData);
     } catch (error) {
       if (error instanceof ConfigError) this.error(error.message);
       throw error;
     }
   }
 
-  protected requiresCanvasToken(): boolean {
+  protected requiresToken(): boolean {
     return true;
   }
 
@@ -49,7 +60,7 @@ export abstract class BaseCommand extends Command {
   }
 
   protected rateLimitSummary(): string {
-    const info = this.canvas.http.limiter.info();
+    const info = this.lms.http.limiter.info();
     return `rate limit: ${info.minInterval}-${info.maxInterval}s gap, ${info.rpm} rpm, state ${info.statePath}`;
   }
 
@@ -78,6 +89,6 @@ export const contentFlags = {
 };
 
 export const courseArg = {
-  description: "course code or numeric Canvas course id",
+  description: "course code or numeric course id",
   required: true,
 };

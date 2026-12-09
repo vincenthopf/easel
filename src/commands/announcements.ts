@@ -6,7 +6,7 @@ import { htmlToText, truncate } from "../lib/html.js";
 
 export default class Announcements extends BaseCommand {
   static override aliases = ["announce", "ann"];
-  static override summary = "List recent Canvas announcements";
+  static override summary = "List recent announcements";
   static override description = "List announcements across real subjects by default, or one course when --course is supplied.";
   static override examples = [
     "<%= config.bin %> announcements",
@@ -20,9 +20,9 @@ export default class Announcements extends BaseCommand {
 
   async run(): Promise<unknown> {
     const { flags } = await this.parse(Announcements);
-    const courses = flags.course ? [await this.canvas.resolveCourse(flags.course)] : await this.canvas.courses();
+    const courses = flags.course ? [await this.lms.resolveCourse(flags.course)] : await this.lms.courses();
     const byId = new Map(courses.map((course) => [course.id, course]));
-    const items = (await this.canvas.announcements(courses.map((course) => course.id)))
+    const items = (await this.lms.announcements(courses.map((course) => course.id)))
       .sort((a, b) => String(b.posted_at ?? b.delayed_post_at).localeCompare(String(a.posted_at ?? a.delayed_post_at)))
       .slice(0, flags.limit);
     const dto = items.map((item) => {
